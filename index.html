@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ticket Board (demo)</title>
+<meta name="description" content="A simple ticket board for an assessor's office, with repeats and reminders. Demo with made-up tickets.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23b3261e' d='M3 7h26v6a3 3 0 0 0 0 6v6H3v-6a3 3 0 0 0 0-6z'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="demo-bar">
+  <span><b>Demo</b> with made-up tickets. Changes stay in this browser.</span>
+  <span class="demo-tools">
+    <label>Pretend today is <input type="date" id="demo-date"></label>
+    <button type="button" id="demo-july">Jump to July</button>
+    <button type="button" id="demo-reset">Start over</button>
+  </span>
+</div>
+
+<header>
+  <h1>Ticket Board</h1>
+  <nav id="views" aria-label="Views"></nav>
+  <label class="viewer">You are <select id="viewer"></select></label>
+  <button type="button" class="primary" id="new">New ticket</button>
+</header>
+
+<main id="main"></main>
+
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="logic.js"></script>
+<script src="demo-data.js"></script>
+<script src="app.js"></script>
+<script data-goatcounter="https://eesterlein.goatcounter.com/count" async src="https://gc.zgo.at/count.v5.js" integrity="sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ" crossorigin="anonymous"></script>
+<script src="/engage.js" async></script>
+</body>
+</html>

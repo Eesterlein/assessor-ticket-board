@@ -1,0 +1,473 @@
+/* The page: drawing the board, dragging tickets, and the ticket form. The rules live in logic.js. */
+(function () {
+  'use strict';
+  const L = Logic, KEY = 'ticket-board-demo-v1';
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  const realToday = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+  // ---------- saved state ----------
+  let state = load();
+  let ui = { view: 'Board', tab: 'Everyone', person: null, search: '' };
+  let landed = null; // ticket to highlight on the next draw
+
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY));
+      if (s && s.version === 1) return s;
+    } catch { /* unreadable or blocked storage: start fresh */ }
+    return Demo.build(realToday());
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* still works until the page closes */ } }
+  const snapshot = () => JSON.stringify(state);
+
+  const today = () => state.today || realToday();
+  const me = () => Demo.PEOPLE.find(p => p.name === state.viewer) || Demo.PEOPLE[0];
+  const ticketById = id => state.tickets.find(t => t.id === id);
+  const teamOf = name => (Demo.PEOPLE.find(p => p.name === name) || {}).team;
+  const log = (t, what) => t.history.push({ date: today(), who: me().name, what });
+
+  function day(s, withYear) {
+    const opts = { month: 'short', day: 'numeric', timeZone: 'UTC' };
+    if (withYear || s.slice(0, 4) !== today().slice(0, 4)) opts.year = 'numeric';
+    return new Date(s + 'T00:00:00Z').toLocaleDateString('en-US', opts);
+  }
+
+  // ---------- changes ----------
+  function addTicket(fields) {
+    const t = Object.assign({ id: state.nextId++, title: '', team: 'Data Analyst', urgency: 'Medium', assignee: '', status: 'Created',
+      created: today(), due: '', finished: null, notes: '', checklist: [], needsApproval: false, seriesId: null, history: [] }, fields);
+    state.tickets.unshift(t);
+    return t;
+  }
+
+  const templateOf = t => ({ title: t.title, team: t.team, urgency: t.urgency, assignee: t.assignee, notes: t.notes,
+    needsApproval: t.needsApproval, checklist: t.checklist.map(c => ({ text: c.text, done: false })) });
+  const fromTemplate = tpl => Object.assign({}, tpl, { checklist: tpl.checklist.map(c => ({ text: c.text, done: false })) });
+
+  function setRepeat(t, every) {
+    const s = state.series.find(s => s.id === t.seriesId && s.active);
+    if (!every) { if (s) s.active = false; t.seriesId = null; return; }
+    const from = t.due || today();
+    if (s) {
+      s.template = templateOf(t);
+      if (s.every !== every) Object.assign(s, { every, anchorDay: +from.slice(8), nextDue: L.nextDate(from, every, +from.slice(8)) });
+      return;
+    }
+    t.seriesId = state.nextSeries++;
+    state.series.push({ id: t.seriesId, every, active: true, anchorDay: +from.slice(8), nextDue: L.nextDate(from, every, +from.slice(8)), template: templateOf(t) });
+  }
+
+  function runRepeats() {
+    const { made, series } = L.dueRepeats(state.series, today());
+    state.series = series;
+    for (const m of made) {
+      const t = addTicket(Object.assign(fromTemplate(m.series.template), { due: m.due, seriesId: m.series.id }));
+      t.history.push({ date: today(), who: 'Ticket Board', what: 'Created from a repeat (' + L.REPEATS[m.series.every].label.toLowerCase() + ')' });
+    }
+    if (made.length) save();
+    return made.length;
+  }
+
+  // Puts a ticket in a column, just before another ticket (or last). Returns false if the rules say no.
+  function moveTicket(id, to, beforeId) {
+    const t = ticketById(id), why = L.blockedReason(t, to, me().team);
+    if (why) { toast(why + '.'); return false; }
+    const undo = snapshot(), from = t.status;
+    state.tickets.splice(state.tickets.indexOf(t), 1);
+    const at = beforeId == null ? -1 : state.tickets.findIndex(x => x.id === beforeId);
+    if (at < 0) state.tickets.push(t); else state.tickets.splice(at, 0, t);
+    if (from !== to) {
+      t.status = to;
+      t.finished = to === 'Finished' ? today() : null;
+      if (to === 'Approval') t.needsApproval = true;
+      if (to === 'In Progress' && !t.assignee && me().team === t.team) t.assignee = me().name;
+      log(t, (from === 'Approval' && to === 'Finished' ? 'Approved, moved to ' : 'Moved to ') + to);
+      toast(`No. ${t.id} moved to ${to}.`, undo);
+    }
+    landed = id;
+    save(); draw();
+    return true;
+  }
+  const topOf = status => { const f = state.tickets.find(t => t.status === status); return f ? f.id : null; };
+
+  // ---------- messages ----------
+  let toastTimer;
+  function toast(text, undo) {
+    clearTimeout(toastTimer);
+    $('toast').innerHTML = `<span>${esc(text)}</span>` + (undo ? '<button type="button">Undo</button>' : '');
+    if (undo) $('toast').querySelector('button').onclick = () => { state = JSON.parse(undo); save(); $('toast').innerHTML = ''; draw(); };
+    toastTimer = setTimeout(() => { $('toast').innerHTML = ''; }, undo ? 7000 : 4500);
+  }
+
+  // ---------- drawing ----------
+  const inTab = t => ui.tab === 'Everyone' || t.team === ui.tab;
+  const isOpen = t => t.status !== 'Finished';
+  const onBoard = t => isOpen(t) || L.daysBetween(t.finished, today()) <= 30;
+
+  function draw() {
+    $('views').innerHTML = ['Board', 'Repeats', 'History'].map(v =>
+      `<button type="button" data-view="${v}"${ui.view === v ? ' aria-current="page"' : ''}>${v}</button>`).join('');
+    $('viewer').innerHTML = L.TEAMS.map(team => `<optgroup label="${team}">` + Demo.PEOPLE.filter(p => p.team === team)
+      .map(p => `<option${p.name === state.viewer ? ' selected' : ''}>${p.name}</option>`).join('') + '</optgroup>').join('');
+    $('demo-date').value = today();
+    const old = document.querySelector('.board'), scroll = old ? old.scrollLeft : 0;
+    $('main').innerHTML = ui.view === 'Board' ? boardView() : `<div class="surface"><div class="page">${ui.view === 'Repeats' ? repeatsView() : historyView()}</div></div>`;
+    const board = document.querySelector('.board');
+    if (board) board.scrollLeft = scroll;
+    landed = null;
+  }
+
+  function boardView() {
+    const open = state.tickets.filter(isOpen);
+    const tabs = ['Everyone', ...L.TEAMS].map(t =>
+      `<button type="button" role="tab" data-tab="${t}" aria-selected="${ui.tab === t}">${t}<span class="n">${open.filter(x => t === 'Everyone' || x.team === t).length}</span></button>`).join('');
+    const mine = open.filter(inTab);
+    const people = Demo.PEOPLE.filter(p => ui.tab === 'Everyone' || p.team === ui.tab || mine.some(t => t.assignee === p.name));
+    const chip = (key, label, n) => `<button type="button" data-person="${esc(key)}" aria-pressed="${ui.person === key}">${esc(label)}<b>${n}</b></button>`;
+    const unassigned = mine.filter(t => !t.assignee).length;
+    const chips = people.map(p => chip(p.name, p.name, mine.filter(t => t.assignee === p.name).length)).join('') +
+      (unassigned || ui.person === '' ? chip('', 'Not assigned', unassigned) : '');
+    const shown = state.tickets.filter(t => inTab(t) && onBoard(t) && (ui.person === null || t.assignee === ui.person));
+    const cols = L.STATUSES.map(s => {
+      const list = shown.filter(t => t.status === s);
+      return `<section class="col" data-status="${s}" aria-label="${s}"><h2>${s}<span>${list.length}</span></h2><p class="why"></p>
+        <div class="list">${list.map(card).join('') || '<p class="empty">No tickets here.</p>'}</div></section>`;
+    }).join('');
+    return `<div class="tabs" role="tablist" aria-label="Teams">${tabs}</div><div class="surface">
+      ${promptView()}<div class="people" role="group" aria-label="Show one person's tickets">${chips}</div><div class="board">${cols}</div></div>`;
+  }
+
+  function card(t) {
+    const done = t.status === 'Finished', next = L.nextStatus(t), late = !done && t.due && t.due < today();
+    const steps = t.checklist.length ? `${t.checklist.filter(c => c.done).length} of ${t.checklist.length} steps` : '';
+    const repeats = t.seriesId && state.series.some(s => s.id === t.seriesId && s.active);
+    const small = [steps, repeats ? 'Repeats' : ''].filter(Boolean).join(', ');
+    const date = done ? 'Finished ' + day(t.finished) : t.due ? `<span class="${late ? 'late' : ''}">${late ? 'Late, was due' : 'Due'} ${day(t.due)}</span>` : 'No due date';
+    const label = next === 'Finished' && t.status === 'Approval' ? 'Approve' : next === 'Finished' ? 'Finish' : { 'In Progress': 'Start', 'Under Review': 'Review', Approval: 'Approval' }[next];
+    return `<article class="ticket ${t.urgency}${done ? ' done' : ''}${landed === t.id ? ' landed' : ''}" data-id="${t.id}"><div class="face">
+      <div class="stub"><span>${t.urgency}<br>No. ${t.id}</span></div>
+      <div class="body"><button type="button" class="open" aria-describedby="keys">${esc(t.title)}</button>
+        <div class="meta">${esc(t.assignee || 'Not assigned')}${ui.tab === 'Everyone' ? '<br>' + t.team : ''}</div>
+        <div class="foot"><div class="meta">${date}${small ? '<br>' + small : ''}</div>
+        ${done ? '<span class="stamp">Done</span>' : `<button type="button" class="next" data-next title="Move to ${next}" aria-label="Move No. ${t.id} to ${next}">${label}</button>`}</div>
+      </div></div></article>`;
+  }
+
+  const patterns = () => L.findPatterns(state.tickets, state.series, state.answers, today());
+  const HOW_OFTEN = { week: 'every week', month: 'every month', quarter: 'every 3 months', year: 'around this time every year' };
+
+  function promptView() {
+    const all = patterns().filter(p => ui.tab === 'Everyone' || p.team === ui.tab);
+    if (!all.length) return '';
+    const p = all[0];
+    const dates = p.hits.slice(-3).map(t => day(t.created, p.every === 'year'));
+    const list = dates.length > 1 ? dates.slice(0, -1).join(', ') + ' and ' + dates[dates.length - 1] : dates[0];
+    return `<section class="prompt" data-key="${esc(p.key)}" aria-label="Reminder"><div><h2>Time for “${esc(p.source.title)}” again?</h2>
+      <p>${p.team} had this ticket on ${list}. It seems to come up ${HOW_OFTEN[p.every]}.${all.length > 1 ? ` ${all.length - 1} more after this.` : ''}</p></div>
+      <div class="actions"><button type="button" class="primary" data-answer="create">Create it now</button>
+      <button type="button" class="plain" data-answer="repeat">${L.REPEATS[p.every].label}, automatically</button>
+      <button type="button" class="link" data-answer="skip">Not this time</button><button type="button" class="link" data-answer="mute">Stop asking</button></div></section>`;
+  }
+
+  function answerPrompt(key, answer) {
+    const p = patterns().find(p => p.key === key);
+    if (!p) return;
+    const undo = snapshot();
+    if (answer === 'mute' || answer === 'skip') {
+      state.answers[key] = answer === 'mute' ? 'muted' : p.expected;
+      toast(answer === 'mute' ? 'You won\'t be asked about this one again.' : 'Skipped this time.', undo);
+    } else {
+      const due = p.expected < today() ? today() : p.expected;
+      const t = addTicket(Object.assign(fromTemplate(templateOf(p.source)), { due }));
+      log(t, 'Created from a reminder, copied from No. ' + p.source.id);
+      if (answer === 'repeat') setRepeat(t, p.every);
+      state.answers[key] = p.expected;
+      landed = t.id;
+      toast(`No. ${t.id} created with last time's checklist.` + (answer === 'repeat' ? ' It will repeat on its own.' : ''), undo);
+    }
+    save(); draw();
+  }
+
+  function repeatsView() {
+    const on = state.series.filter(s => s.active);
+    const muted = Object.keys(state.answers).filter(k => state.answers[k] === 'muted');
+    return `<h2>Repeating tickets</h2><p>These create themselves a little before they are due. To add one, pick a repeat when you make or open a ticket.</p>` +
+      (on.length ? `<ul class="rows">${on.map(s => `<li><div class="what"><div>${esc(s.template.title)}</div><div class="meta">${s.template.team}, ${esc(s.template.assignee || 'not assigned')}</div></div>
+        <div class="meta">${L.REPEATS[s.every].label}<br>Next due ${day(s.nextDue)}</div><button type="button" class="plain" data-stop="${s.id}">Stop repeating</button></li>`).join('')}</ul>` : '<p>Nothing repeats yet.</p>') +
+      (muted.length ? `<h2>Reminders you turned off</h2><p>The board noticed these but won't ask about them.</p><ul class="rows">${muted.map(k => {
+        const [team, w] = k.split('|');
+        const t = state.tickets.find(t => t.team === team && L.similar(L.words(t.title), w.split(' ')));
+        return `<li><div class="what"><div>${esc(t ? t.title : w)}</div><div class="meta">${esc(team)}</div></div><button type="button" class="plain" data-unmute="${esc(k)}">Ask me again</button></li>`;
+      }).join('')}</ul>` : '');
+  }
+
+  function historyView() {
+    return `<h2>Finished tickets</h2><p>Every finished ticket stays here. The board uses them to notice what comes up again.</p>
+      <input type="search" class="search" id="search" placeholder="Search by title, person or team" aria-label="Search finished tickets" value="${esc(ui.search)}"><div id="results">${historyRows()}</div>`;
+  }
+  function historyRows() {
+    const q = ui.search.trim().toLowerCase();
+    const list = state.tickets.filter(t => !isOpen(t) && [t.title, t.assignee, t.team, t.id].join(' ').toLowerCase().includes(q))
+      .sort((a, b) => (a.finished < b.finished ? 1 : -1));
+    return list.length ? `<ul class="rows">${list.map(t => `<li><div class="what"><div>${esc(t.title)}</div><div class="meta">No. ${t.id}, ${t.team}, ${esc(t.assignee || 'not assigned')}</div></div>
+      <div class="meta">Finished ${day(t.finished, true)}</div><button type="button" class="plain" data-open="${t.id}">Open</button></li>`).join('')}</ul>` : '<p>No finished tickets match.</p>';
+  }
+
+  // ---------- ticket form ----------
+  function openForm(id) {
+    const t = id ? ticketById(id) : { title: '', team: ui.tab === 'Everyone' ? me().team : ui.tab, urgency: '', assignee: '', due: '', notes: '', checklist: [], needsApproval: false, history: [], status: 'Created' };
+    const s = state.series.find(s => s.id === t.seriesId && s.active);
+    const radios = (name, items, value, cls) => `<div class="choices">${items.map(v => `<label><input type="radio" name="${name}" value="${v}"${cls ? ` class="${v}"` : ''}${v === value ? ' checked' : ''}><span>${v}</span></label>`).join('')}</div>`;
+    const d = $('dialog');
+    d.innerHTML = `<form novalidate><h2 id="dialog-title">${id ? 'Ticket No. ' + t.id : 'New ticket'}</h2>
+      <label class="field"><span>What needs to be done?</span><input type="text" name="title" maxlength="120" value="${esc(t.title)}"></label>
+      <fieldset><legend>How urgent is it?</legend>${radios('urgency', L.URGENCIES, t.urgency, true)}</fieldset>
+      <fieldset><legend>Team</legend>${radios('team', L.TEAMS, t.team)}</fieldset>
+      ${id ? `<label class="field"><span>Column</span><select name="status">${L.STATUSES.map(x => { const why = L.blockedReason(t, x, me().team); return `<option value="${x}"${x === t.status ? ' selected' : ''}${why ? ' disabled' : ''}>${x}${why ? ' (' + why.toLowerCase() + ')' : ''}</option>`; }).join('')}</select></label>` : ''}
+      <div class="pair"><label class="field"><span>Who is doing it?</span><select name="assignee"></select></label>
+      <label class="field"><span>Due date</span><input type="date" name="due" value="${t.due}"></label></div>
+      <label class="field"><span>Repeat this ticket?</span><select name="every"><option value="">Does not repeat</option>${Object.entries(L.REPEATS).map(([k, r]) => `<option value="${k}"${s && s.every === k ? ' selected' : ''}>${r.label}</option>`).join('')}</select><small id="repeat-note"></small></label>
+      <label class="check"><input type="checkbox" name="needsApproval"${t.needsApproval ? ' checked' : ''}><span>Needs an Assessor's approval before it is finished</span></label>
+      <div class="field"><span>Steps</span><div class="steps"></div><div><button type="button" class="link" id="add-step">Add a step</button></div></div>
+      <label class="field"><span>Notes</span><textarea name="notes" rows="3">${esc(t.notes)}</textarea><small>Link to private records. Don't paste them here.</small></label>
+      ${id ? `<details><summary>What has happened</summary><ul class="log">${t.history.map(h => `<li>${day(h.date)}: ${esc(h.what)}${h.who ? ', ' + esc(h.who) : ''}</li>`).join('')}</ul></details>` : ''}
+      <p class="error" role="alert"></p>
+      <div class="buttons">${id ? '<button type="button" class="link" id="delete">Delete ticket</button>' : '<span class="gap"></span>'}<button type="button" class="plain" id="cancel">Cancel</button><button type="submit" class="primary">${id ? 'Save ticket' : 'Create ticket'}</button></div></form>`;
+    const f = d.querySelector('form'), steps = d.querySelector('.steps');
+
+    const fillPeople = value => {
+      const team = f.elements.team.value;
+      const list = Demo.PEOPLE.filter(p => p.team === team).map(p => p.name);
+      if (value && !list.includes(value)) list.push(value);
+      f.elements.assignee.innerHTML = '<option value="">Not assigned</option>' + list.map(n => `<option${n === value ? ' selected' : ''}>${esc(n)}</option>`).join('');
+    };
+    const note = () => {
+      const every = f.elements.every.value, from = f.elements.due.value || today();
+      $('repeat-note').textContent = !every ? '' : s && s.every === every ? `Next one is due ${day(s.nextDue)}.` : `Next one is due ${day(L.nextDate(from, every))}, and appears ${L.REPEATS[every].lead} days before.`;
+    };
+    const addStep = (c, focus) => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML = `<input type="checkbox" aria-label="Step done"${c.done ? ' checked' : ''}><input type="text" aria-label="Step" maxlength="120" value="${esc(c.text)}"><button type="button" class="link">Remove</button>`;
+      row.querySelector('button').onclick = () => row.remove();
+      row.querySelector('[type=text]').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addStep({ text: '', done: false }, true); } };
+      steps.append(row);
+      if (focus) row.querySelector('[type=text]').focus();
+    };
+    fillPeople(t.assignee); note();
+    t.checklist.forEach(c => addStep(c));
+    f.addEventListener('change', e => { if (e.target.name === 'team') { const who = f.elements.assignee.value; fillPeople(teamOf(who) === f.elements.team.value ? who : ''); } note(); });
+    $('add-step').onclick = () => addStep({ text: '', done: false }, true);
+    $('cancel').onclick = () => d.close();
+    if (id) $('delete').onclick = () => {
+      const undo = snapshot();
+      state.tickets = state.tickets.filter(x => x.id !== id);
+      d.close(); save(); draw(); toast(`No. ${id} deleted.`, undo);
+    };
+
+    f.onsubmit = e => {
+      e.preventDefault();
+      const v = { title: f.elements.title.value.trim(), urgency: f.elements.urgency.value, team: f.elements.team.value, assignee: f.elements.assignee.value,
+        due: f.elements.due.value, notes: f.elements.notes.value.trim(), needsApproval: f.elements.needsApproval.checked,
+        checklist: [...steps.children].map(r => ({ done: r.children[0].checked, text: r.children[1].value.trim() })).filter(c => c.text) };
+      const missing = !v.title ? 'Say what needs to be done.' : !v.urgency ? 'Pick how urgent it is: High, Medium or Low.' : '';
+      if (missing) {
+        d.querySelector('.error').textContent = missing;
+        (v.title ? f.querySelector('[name=urgency]') : f.elements.title).focus();
+        return;
+      }
+      const every = f.elements.every.value, to = id ? f.elements.status.value : null;
+      if (id) {
+        const why = to !== t.status && L.blockedReason(Object.assign({}, t, v), to, me().team);
+        if (why) { d.querySelector('.error').textContent = why + '.'; return; }
+        const undo = snapshot();
+        const changed = ['title', 'urgency', 'team', 'assignee', 'due', 'needsApproval'].filter(k => t[k] !== v[k]);
+        Object.assign(t, v);
+        if (changed.length) log(t, 'Changed ' + changed.map(k => ({ needsApproval: 'approval', assignee: 'person', due: 'due date' }[k] || k)).join(', '));
+        setRepeat(t, every);
+        d.close();
+        if (to !== t.status) moveTicket(id, to, topOf(to));
+        else { save(); draw(); toast(`No. ${id} saved.`, undo); }
+      } else {
+        const undo = snapshot(), n = addTicket(v);
+        log(n, 'Created the ticket');
+        setRepeat(n, every);
+        if (ui.tab !== 'Everyone') ui.tab = n.team;
+        ui.view = 'Board'; ui.person = null; landed = n.id;
+        d.close(); save(); draw(); toast(`No. ${n.id} created.`, undo);
+      }
+    };
+    d.showModal();
+    if (!id) f.elements.title.focus();
+  }
+
+  // ---------- dragging (mouse, pen and touch) ----------
+  let drag = null, skipClick = false;
+
+  document.addEventListener('pointerdown', e => {
+    skipClick = false;
+    const el = e.target.closest('.ticket');
+    if (!el || drag || e.button !== 0 || e.target.closest('[data-next]')) return;
+    drag = { el, id: +el.dataset.id, pointer: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, active: false };
+    // On a touch screen, press and hold to pick up, so a swipe still scrolls.
+    if (e.pointerType === 'touch') drag.hold = setTimeout(lift, 220);
+  });
+
+  function lift() {
+    const r = drag.el.getBoundingClientRect(), t = ticketById(drag.id);
+    drag.active = true;
+    drag.dx = drag.startX - r.left; drag.dy = drag.startY - r.top;
+    drag.ghost = drag.el.cloneNode(true);
+    drag.ghost.classList.add('ghost');
+    drag.ghost.inert = true;
+    drag.ghost.style.width = r.width + 'px';
+    document.body.append(drag.ghost);
+    drag.el.classList.add('lifted');
+    document.body.classList.add('dragging');
+    for (const col of document.querySelectorAll('.col')) {
+      const why = L.blockedReason(t, col.dataset.status, me().team);
+      col.classList.toggle('blocked', !!why);
+      col.querySelector('.why').textContent = why;
+    }
+    follow();
+    drag.frame = requestAnimationFrame(autoScroll);
+  }
+
+  // Moves the picture under the pointer and the real ticket into the gap where it would land.
+  function follow() {
+    drag.ghost.style.left = drag.x - drag.dx + 'px';
+    drag.ghost.style.top = drag.y - drag.dy + 'px';
+    let over = null;
+    for (const col of document.querySelectorAll('.col')) {
+      const r = col.getBoundingClientRect();
+      if (drag.x >= r.left && drag.x <= r.right && drag.y >= r.top - 60 && drag.y <= r.bottom + 60) over = col;
+    }
+    for (const col of document.querySelectorAll('.col')) col.classList.toggle('over', col === over && !col.classList.contains('blocked'));
+    drag.over = over;
+    if (!over || over.classList.contains('blocked')) return;
+    const list = over.querySelector('.list');
+    const before = [...list.querySelectorAll('.ticket')].filter(c => c !== drag.el)
+      .find(c => { const r = c.getBoundingClientRect(); return drag.y < r.top + r.height / 2; }) || null;
+    if (drag.el.parentNode !== list || drag.el.nextElementSibling !== before) list.insertBefore(drag.el, before);
+  }
+
+  function autoScroll() {
+    if (!drag || !drag.active) return;
+    const edge = 60, board = document.querySelector('.board'), b = board.getBoundingClientRect();
+    const push = (pos, lo, hi) => (pos < lo + edge ? -10 : pos > hi - edge ? 10 : 0);
+    const sx = push(drag.x, Math.max(b.left, 0), Math.min(b.right, innerWidth)), sy = push(drag.y, 0, innerHeight);
+    if (sx && board.scrollWidth > board.clientWidth) board.scrollLeft += sx;
+    if (sy) scrollBy(0, sy);
+    if (sx || sy) follow();
+    drag.frame = requestAnimationFrame(autoScroll);
+  }
+
+  document.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.active) return follow();
+    if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 6) return;
+    if (drag.hold) { clearTimeout(drag.hold); drag = null; } else lift();
+  });
+
+  function endDrag(drop) {
+    if (!drag) return;
+    clearTimeout(drag.hold);
+    const d = drag;
+    drag = null;
+    if (!d.active) return;
+    cancelAnimationFrame(d.frame);
+    skipClick = true;
+    document.body.classList.remove('dragging');
+    const blocked = d.over && d.over.classList.contains('blocked');
+    const ok = drop && d.over && !blocked;
+    const after = d.el.nextElementSibling;
+    const beforeId = after && after.classList.contains('ticket') ? +after.dataset.id : null;
+    const status = d.over && d.over.dataset.status;
+    if (!ok) draw(); // puts the ticket back where it was
+    const target = ok ? d.el : document.querySelector(`.ticket[data-id="${d.id}"]`);
+    const r = target.getBoundingClientRect();
+    if (!calm.matches) {
+      d.ghost.animate([{}, { left: r.left + 'px', top: r.top + 'px', transform: 'none' }], { duration: 140, easing: 'ease-out' }).onfinish = () => d.ghost.remove();
+    } else d.ghost.remove();
+    if (ok) moveTicket(d.id, status, beforeId);
+    else if (drop && blocked) toast(L.blockedReason(ticketById(d.id), status, me().team) + '.');
+  }
+  document.addEventListener('pointerup', e => { if (drag && e.pointerId === drag.pointer) endDrag(true); });
+  document.addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.pointer) endDrag(false); });
+  addEventListener('blur', () => endDrag(false));
+  document.addEventListener('touchmove', e => { if (drag && drag.active) e.preventDefault(); }, { passive: false });
+  document.addEventListener('contextmenu', e => { if (drag) e.preventDefault(); });
+
+  // ---------- clicks and keys ----------
+  document.addEventListener('click', e => {
+    if (skipClick) { skipClick = false; e.preventDefault(); return; }
+    const b = e.target.closest('button'), data = b ? b.dataset : {};
+    const el = e.target.closest('.ticket');
+    if (el && b && 'next' in data) { const id = +el.dataset.id, to = L.nextStatus(ticketById(id)); return void moveTicket(id, to, topOf(to)); }
+    if (el) return openForm(+el.dataset.id);
+    if (!b) return;
+    if (data.view) { ui.view = data.view; draw(); }
+    else if (data.tab) { ui.tab = data.tab; ui.person = null; draw(); refocus(`[data-tab="${data.tab}"]`); }
+    else if (data.person !== undefined) { ui.person = ui.person === data.person ? null : data.person; draw(); refocus(`[data-person="${data.person}"]`); }
+    else if (data.answer) answerPrompt(b.closest('.prompt').dataset.key, data.answer);
+    else if (data.open) openForm(+data.open);
+    else if (data.stop) { const undo = snapshot(); state.series.find(s => s.id === +data.stop).active = false; save(); draw(); toast('It will not repeat anymore.', undo); }
+    else if (data.unmute) { delete state.answers[data.unmute]; save(); draw(); toast('The board will ask about this again.'); }
+  });
+  const refocus = sel => { const el = document.querySelector(sel); if (el) el.focus(); };
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && drag) return endDrag(false);
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!step || $('dialog').open) return;
+    if (e.target.matches('.open')) {
+      const id = +e.target.closest('.ticket').dataset.id;
+      const to = L.STATUSES[L.STATUSES.indexOf(ticketById(id).status) + step];
+      e.preventDefault();
+      if (to && moveTicket(id, to, topOf(to))) refocus(`.ticket[data-id="${id}"] .open`);
+    } else if (e.target.matches('[role=tab]')) {
+      const next = step > 0 ? e.target.nextElementSibling : e.target.previousElementSibling;
+      if (next) next.click();
+    }
+  });
+
+  document.addEventListener('input', e => { if (e.target.id === 'search') { ui.search = e.target.value; $('results').innerHTML = historyRows(); } });
+  $('new').onclick = () => openForm(null);
+  $('viewer').onchange = e => { state.viewer = e.target.value; save(); draw(); };
+
+  // ---------- demo controls ----------
+  // Open tickets move along with the pretend date, so the board isn't suddenly full of late work.
+  function setDate(date) {
+    const shift = L.daysBetween(today(), date);
+    if (!shift) return;
+    for (const t of state.tickets) if (isOpen(t)) {
+      t.created = L.addDays(t.created, shift);
+      if (t.due) t.due = L.addDays(t.due, shift);
+      t.history.forEach(h => { h.date = L.addDays(h.date, shift); });
+    }
+    state.today = date;
+    ui.view = 'Board';
+    const n = runRepeats();
+    save(); draw();
+    toast(`It is now ${day(date, true)}.` + (n ? ` ${n === 1 ? '1 repeating ticket' : n + ' repeating tickets'} created.` : ''));
+  }
+  $('demo-date').onchange = e => { if (e.target.value) setDate(e.target.value); };
+  $('demo-july').onclick = () => {
+    let july = today().slice(0, 4) + '-07-01';
+    if (july <= today()) july = L.addMonths(july, 12);
+    setDate(july);
+  };
+  $('demo-reset').onclick = () => {
+    const undo = snapshot();
+    state = Demo.build(realToday());
+    ui = { view: 'Board', tab: 'Everyone', person: null, search: '' };
+    save(); draw(); toast('Back to the starting tickets.', undo);
+  };
+
+  document.body.insertAdjacentHTML('beforeend', '<p id="keys" hidden>Press Enter to open. Press the left or right arrow to move it to another column.</p>');
+  runRepeats();
+  draw();
+})();
