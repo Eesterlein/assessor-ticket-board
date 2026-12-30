@@ -39,3 +39,5 @@ tests/         tests for the rules (run: node --test)
 
 There is nothing to install or build. This is a demo, not a shared system: a real version would need a server,
 staff sign-in and backups.
+
+When you change a `.css` or `.js` file, raise the `?v=` number in `index.html` so browsers load the new copy.
