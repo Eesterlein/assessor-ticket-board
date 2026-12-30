@@ -111,3 +111,14 @@ test('the approver is read from the history, and only while the ticket is finish
   assert.equal(L.approvedBy({ status: 'Under Review', history }), '');
   assert.equal(L.approvedBy({ status: 'Finished', history: [{ who: 'A', what: 'Moved to Finished' }] }), '');
 });
+
+test('leaving Approval backwards needs a note, and the flag clears when it goes up again', () => {
+  const k = { status: 'Approval', history: [] };
+  assert.ok(L.needsNote(k, 'In Progress'));
+  assert.ok(!L.needsNote(k, 'Finished') && !L.needsNote(k, 'Approval') && !L.needsNote({ status: 'Under Review' }, 'In Progress'));
+  k.history.push({ what: 'Sent back, moved to In Progress', note: 'Fix it' }, { what: 'Moved to Under Review' });
+  assert.ok(L.waitingOnFix(k));
+  k.history.push({ what: 'Moved to Approval' });
+  assert.ok(!L.waitingOnFix(k));
+  assert.equal(L.sendBacks(k).length, 1);
+});

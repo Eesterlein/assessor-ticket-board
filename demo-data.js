@@ -122,6 +122,10 @@
       const history = [{ date: created, who: assignee || 'Morgan Hale', what: 'Created the ticket' }];
       if (status === 'Finished') history.push({ date: L.addDays(created, 2), who: assignee, what: 'Moved to In Progress' }, { date: L.addDays(created, 8), who: assignee, what: 'Moved to Under Review' });
       if (status !== 'Created') history.push({ date: L.addDays(today, -Math.min(ago, 1)), who: assignee, what: 'Moved to ' + status });
+      if (title === 'Draft the office budget request') {
+        history.push({ date: L.addDays(today, -1), who: assignee, what: 'Moved to Approval' },
+          { date: today, who: 'Casey Lund', what: 'Sent back, moved to In Progress', note: 'The training costs are missing. Please add them and send it back to me.' });
+      }
       add({ title, team, urgency, assignee, status, created, due, needsApproval, notes, history,
         finished: status === 'Finished' ? L.addDays(today, -1) : null,
         checklist: list.map(x => ({ text: x.replace(/^\*/, ''), done: x[0] === '*' })) });

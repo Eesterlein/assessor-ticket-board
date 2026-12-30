@@ -80,9 +80,10 @@
   }
 
   // Puts a ticket in a column, just before another ticket (or last). Returns false if the rules say no.
-  function moveTicket(id, to, beforeId) {
+  function moveTicket(id, to, beforeId, note) {
     const t = ticketById(id), why = L.blockedReason(t, to, me().team);
     if (why) { toast(why + '.'); return false; }
+    if (L.needsNote(t, to) && !note) { save(); draw(); askWhy(t, to, beforeId); return false; }
     const undo = snapshot(), from = t.status;
     if (to === 'Finished') beforeId = topOf(to); // newest finished work stays on top, whatever the drop spot
     if (beforeId === id) return true;
@@ -97,12 +98,31 @@
       const starting = to !== 'Created' && !t.assignee;
       if (starting) t.assignee = me().name;
       if (to === 'Created') t.assignee = '';
-      log(t, (starting ? 'Started, moved to ' : from === 'Approval' && to === 'Finished' ? 'Approved, moved to ' : 'Moved to ') + to);
-      toast(L.approvedBy(t) ? `No. ${t.id} approved by ${me().name}.` : starting ? `${me().name} started No. ${t.id}.` : to === 'Created' ? `No. ${t.id} is back with ${t.team}.` : `No. ${t.id} moved to ${to}.`, undo);
+      log(t, (note ? 'Sent back, moved to ' : starting ? 'Started, moved to ' : from === 'Approval' && to === 'Finished' ? 'Approved, moved to ' : 'Moved to ') + to);
+      if (note) t.history[t.history.length - 1].note = note;
+      toast(note ? `No. ${t.id} sent back to ${to} with your note.` : L.approvedBy(t) ? `No. ${t.id} approved by ${me().name}.` : starting ? `${me().name} started No. ${t.id}.` : to === 'Created' ? `No. ${t.id} is back with ${t.team}.` : `No. ${t.id} moved to ${to}.`, undo);
     }
     landed = id;
     save(); draw();
     return true;
+  }
+  function askWhy(t, to, beforeId) {
+    const d = $('dialog');
+    d.innerHTML = `<form novalidate><h2 id="dialog-title">Send No. ${t.id} back to ${to}?</h2><p>${esc(t.title)}</p>
+      <label class="field"><span>What needs to change before it can be approved?</span><textarea name="why" rows="4" maxlength="1000"></textarea><small>People see this note when they open the ticket.</small></label>
+      <p class="error" role="alert"></p>
+      <div class="buttons"><span class="gap"></span><button type="button" class="plain" id="cancel">Cancel</button><button type="submit" class="primary">Send back</button></div></form>`;
+    const f = d.querySelector('form');
+    $('cancel').onclick = () => d.close();
+    f.onsubmit = e => {
+      e.preventDefault();
+      const why = f.elements.why.value.trim();
+      if (!why) { d.querySelector('.error').textContent = 'Write a short note so the team knows what to fix.'; f.elements.why.focus(); return; }
+      d.close();
+      moveTicket(t.id, to, beforeId, why);
+    };
+    d.showModal();
+    f.elements.why.focus();
   }
   const topOf = status => { const f = state.tickets.find(t => t.status === status); return f ? f.id : null; };
 
@@ -169,8 +189,8 @@
       <div class="stub"><span>${t.urgency}<br>No. ${t.id}</span></div>
       <div class="body"><button type="button" class="open" aria-describedby="keys">${esc(t.title)}</button>
         <div class="meta">${t.assignee ? esc(t.assignee) + (ui.tab === 'Everyone' ? '<br>' + t.team : '') : t.team + '<br>Not started'}${approver(t, '<br>')}</div>
-        <div class="foot"><div class="meta">${date}${small ? '<br>' + small : ''}</div>
-        ${done ? '<span class="stamp">Done</span>' : `<button type="button" class="next" data-next title="Move to ${next}" aria-label="Move No. ${t.id} to ${next}">${label}</button>`}</div>
+        <div class="foot"><div class="meta">${date}${small ? '<br>' + small : ''}${L.waitingOnFix(t) ? '<br>Sent back' : ''}</div>
+        ${done ? '<span class="stamp">Done</span>' : `${t.status === 'Approval' && me().team === L.APPROVER_TEAM ? `<button type="button" class="next" data-back aria-label="Send No. ${t.id} back to In Progress">Send back</button>` : ''}<button type="button" class="next" data-next title="Move to ${next}" aria-label="Move No. ${t.id} to ${next}">${label}</button>`}</div>
       </div></div></article>`;
   }
 
@@ -284,6 +304,7 @@
     const radios = (name, items, value, cls) => `<div class="choices">${items.map(v => `<label><input type="radio" name="${name}" value="${v}"${cls ? ` class="${v}"` : ''}${v === value ? ' checked' : ''}><span>${v}</span></label>`).join('')}</div>`;
     const d = $('dialog');
     d.innerHTML = `<form novalidate><h2 id="dialog-title">${id ? 'Ticket No. ' + t.id : 'New ticket'}</h2>
+      ${L.sendBacks(t).reverse().map(h => `<div class="sentback"><b>Sent back by ${esc(h.who)}, ${day(h.date)}</b><p>${esc(h.note)}</p></div>`).join('')}
       <label class="field"><span>What needs to be done?</span><input type="text" name="title" maxlength="120" value="${esc(t.title)}"></label>
       <fieldset><legend>How urgent is it?</legend>${radios('urgency', L.URGENCIES, t.urgency, true)}</fieldset>
       <fieldset><legend>Team</legend>${radios('team', L.TEAMS, t.team)}<p class="hint">${t.assignee ? t.status === 'Finished' ? `Finished by ${esc(t.assignee)}${approver(t, '. ')}.` : `${esc(t.assignee)} is on this ticket. To hand it off, move it back to Created so someone else can start it.` : 'Anyone on the team can start it. Their name goes on the ticket when they do.'}</p></fieldset>
@@ -364,7 +385,7 @@
   document.addEventListener('pointerdown', e => {
     skipClick = false;
     const el = e.target.closest('.ticket');
-    if (!el || drag || e.button !== 0 || e.target.closest('[data-next]')) return;
+    if (!el || drag || e.button !== 0 || e.target.closest('.next')) return;
     drag = { el, id: +el.dataset.id, pointer: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, active: false };
     // On a touch screen, press and hold to pick up, so a swipe still scrolls.
     if (e.pointerType === 'touch') drag.hold = setTimeout(lift, 220);
@@ -462,6 +483,7 @@
     const b = e.target.closest('button'), data = b ? b.dataset : {};
     const el = e.target.closest('.ticket');
     if (el && b && 'next' in data) { const id = +el.dataset.id, to = L.nextStatus(ticketById(id)); return void moveTicket(id, to, topOf(to)); }
+    if (el && b && 'back' in data) return void moveTicket(+el.dataset.id, 'In Progress', topOf('In Progress'));
     if (el) return openForm(+el.dataset.id);
     if (!b) return;
     if (data.view) { ui.view = data.view; ui.search = ''; draw(); refocus(`#views [data-view="${data.view}"]`); }

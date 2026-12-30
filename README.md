@@ -14,7 +14,7 @@ opens the demo has their own copy.
   Created takes the name off so someone else can start it.
 - **A tab for each team:** Data Analyst, Appraisers, Title Admins and Assessors, with a count for each person.
 - **Approval:** a ticket marked "needs approval" can only be finished by an Assessor, and the ticket shows
-  who approved it.
+  who approved it. An Assessor can also send it back with a note, which shows when the ticket is opened.
 - **Analysis:** who has finished the most tickets, how long tickets take, how many were on time, and which column
   they sit in longest. Filter by time and team.
 - **Repeats:** every week, month, 3 months or year. The next ticket creates itself ahead of its due date.

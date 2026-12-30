@@ -61,6 +61,15 @@
     return last && last.what.startsWith('Approved') ? last.who : '';
   }
 
+  // Pulling a ticket back out of Approval has to say why.
+  const needsNote = (t, to) => t.status === 'Approval' && STATUSES.indexOf(to) < STATUSES.indexOf('Approval');
+  const sendBacks = t => t.history.filter(h => h.note);
+  // True from the time a ticket is sent back until it goes up for approval again.
+  function waitingOnFix(t) {
+    const last = t.history.filter(h => h.note || /moved to (Approval|Finished)$/i.test(h.what)).pop();
+    return !!(last && last.note);
+  }
+
   // ---------- repeats ----------
   // Missed periods are skipped: after a long gap you get one ticket, not a pile of them.
   function dueRepeats(series, today) {
@@ -205,7 +214,7 @@
     return Object.assign({ rows, stages }, summarize(done));
   }
 
-  const api = { approvedBy, stageDays, analyze, STATUSES, TEAMS, URGENCIES, APPROVER_TEAM, REPEATS, addDays, addMonths, daysBetween, nextDate,
+  const api = { approvedBy, needsNote, sendBacks, waitingOnFix, stageDays, analyze, STATUSES, TEAMS, URGENCIES, APPROVER_TEAM, REPEATS, addDays, addMonths, daysBetween, nextDate,
     blockedReason, nextStatus, dueRepeats, findPatterns, words, similar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logic = api;
