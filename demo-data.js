@@ -10,14 +10,14 @@
     { name: 'Taylor Brooks', team: 'Title Admins' }, { name: 'Jamie Cole', team: 'Title Admins' },
   ];
 
-  // title, team, urgency, person, column, created (days ago), due (days ahead), needs approval, checklist, notes
+  // title, team, urgency, person (once started), column, created (days ago), due (days ahead), needs approval, checklist, notes
   const OPEN = [
     ['Check sales with missing prices', 'Data Analyst', 'High', 'Jordan Pike', 'In Progress', 4, 2, false, ['*Pull the list', 'Look up each sale', 'Send leftovers to Title'], 'Twelve sales came through with a zero price.'],
-    ['Map of new subdivisions', 'Data Analyst', 'Low', 'Jordan Pike', 'Created', 2, 20, false, [], ''],
+    ['Map of new subdivisions', 'Data Analyst', 'Low', '', 'Created', 2, 20, false, [], ''],
     ['Update the neighborhood summary report', 'Data Analyst', 'Medium', 'Jordan Pike', 'Under Review', 9, 5, false, ['*Refresh the numbers', '*Fix the chart labels', 'Second look from an appraiser'], ''],
     ['Field check: garage addition on Demo Lane', 'Appraisers', 'Medium', 'Riley Stone', 'In Progress', 6, 4, false, ['*Call the owner', 'Measure', 'Photos'], ''],
     ['Review ag land classification request', 'Appraisers', 'High', 'Sam Ortega', 'Approval', 11, 1, true, ['*Site visit', '*Write up the findings'], 'Ready for an Assessor to sign off.'],
-    ['Re-measure cabin on Sample Creek Road', 'Appraisers', 'Low', 'Alex Winter', 'Created', 1, 25, false, [], ''],
+    ['Re-measure cabin on Sample Creek Road', 'Appraisers', 'Low', '', 'Created', 1, 25, false, [], ''],
     ['Photos for the commercial strip', 'Appraisers', 'Low', '', 'Created', 3, 30, false, [], ''],
     ['Fix owner name on split parcel', 'Title Admins', 'High', 'Taylor Brooks', 'Under Review', 3, 1, false, ['*Read the deed', '*Correct the record', 'Second person checks it'], ''],
     ['Enter deeds recorded this week', 'Title Admins', 'Medium', 'Jamie Cole', 'In Progress', 2, 3, false, [], ''],
@@ -130,9 +130,9 @@
     const weekly = tickets.find(t => t.title === 'Enter deeds recorded this week');
     weekly.seriesId = 1;
     const series = [{ id: 1, every: 'week', nextDue: L.addDays(weekly.due, 7), anchorDay: null, active: true,
-      template: { title: weekly.title, team: weekly.team, urgency: weekly.urgency, assignee: weekly.assignee, notes: '', needsApproval: false, checklist: [] } }];
+      template: { title: weekly.title, team: weekly.team, urgency: weekly.urgency, notes: '', needsApproval: false, checklist: [] } }];
 
-    return { version: 2, today: null, viewer: 'Morgan Hale', tickets, series, answers: {}, nextId: id, nextSeries: 2 };
+    return { version: 3, today: null, viewer: 'Morgan Hale', tickets, series, answers: {}, nextId: id, nextSeries: 2 };
   }
 
   const api = { PEOPLE, build, recent };

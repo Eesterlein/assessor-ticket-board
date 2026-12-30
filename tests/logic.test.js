@@ -104,3 +104,10 @@ test('demo examples for the Analysis page never look like a repeating job', () =
   const day = '2026-12-30';
   for (let i = 0; i < 366; i += 3) assert.equal(find(Demo.recent(day), L.addDays(day, i)).length, 0);
 });
+
+test('the approver is read from the history, and only while the ticket is finished', () => {
+  const history = [{ who: 'A', what: 'Moved to Approval' }, { who: 'M', what: 'Approved, moved to Finished' }, { who: 'A', what: 'Changed title' }];
+  assert.equal(L.approvedBy({ status: 'Finished', history }), 'M');
+  assert.equal(L.approvedBy({ status: 'Under Review', history }), '');
+  assert.equal(L.approvedBy({ status: 'Finished', history: [{ who: 'A', what: 'Moved to Finished' }] }), '');
+});

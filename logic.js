@@ -54,6 +54,13 @@
     }
   }
 
+  // Who approved a finished ticket, from its history. '' if it finished without approval.
+  function approvedBy(t) {
+    if (t.status !== 'Finished') return '';
+    const last = t.history.filter(h => /moved to /i.test(h.what)).pop();
+    return last && last.what.startsWith('Approved') ? last.who : '';
+  }
+
   // ---------- repeats ----------
   // Missed periods are skipped: after a long gap you get one ticket, not a pile of them.
   function dueRepeats(series, today) {
@@ -198,7 +205,7 @@
     return Object.assign({ rows, stages }, summarize(done));
   }
 
-  const api = { stageDays, analyze, STATUSES, TEAMS, URGENCIES, APPROVER_TEAM, REPEATS, addDays, addMonths, daysBetween, nextDate,
+  const api = { approvedBy, stageDays, analyze, STATUSES, TEAMS, URGENCIES, APPROVER_TEAM, REPEATS, addDays, addMonths, daysBetween, nextDate,
     blockedReason, nextStatus, dueRepeats, findPatterns, words, similar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logic = api;

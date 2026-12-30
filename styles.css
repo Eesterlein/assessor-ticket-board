@@ -124,7 +124,6 @@ i.High, .seg.High { background: var(--high); } i.Medium, .seg.Medium { backgroun
 .leaders tbody tr { border-top: 1px solid var(--line); }
 .leaders td:nth-child(2) { width: 46%; position: relative; }
 .leaders .link { color: var(--ink); font-weight: 600; padding: 0; }
-.leaders .link:disabled { text-decoration: none; cursor: default; }
 .leaders .meta { font-weight: 400; }
 .leaders .total { font-weight: 700; font-size: 18px; }
 .leaders .stamp { position: absolute; right: 8px; top: 50%; translate: 0 -50%; background: var(--paper); }
@@ -147,7 +146,7 @@ dialog h2 { font: 700 26px/1.1 "Barlow Condensed", Barlow, sans-serif; }
 .field small { color: var(--soft); font-size: 14px; }
 .field input, .field select, .field textarea { width: 100%; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.hint { color: var(--soft); font-size: 14px; margin-top: 7px; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 5px; }
 .choices label { position: relative; flex: 1 1 auto; }
 .choices input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
@@ -181,7 +180,6 @@ summary { cursor: pointer; font-weight: 600; font-size: 15px; }
 @media (max-width: 640px) {
   .demo-bar, header, .surface { padding-left: 14px; padding-right: 14px; }
   .tabs { padding: 0 14px; }
-  .pair { grid-template-columns: 1fr; }
   #views { order: 3; width: 100%; margin: 0; }
   .viewer { margin-left: auto; font-size: 0; }
   .viewer select { font-size: 15px; max-width: 170px; }

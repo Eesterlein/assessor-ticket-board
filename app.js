@@ -15,10 +15,14 @@
   function load() {
     try {
       const s = JSON.parse(localStorage.getItem(KEY));
-      if (s && s.version === 2) return s;
+      if (s && s.version === 3) return s;
       if (s && s.version === 1) { // saved before the Analysis page: keep that board, add the finished examples
         Demo.recent(s.today || realToday()).forEach(t => s.tickets.push(Object.assign({ id: s.nextId++ }, t)));
         s.version = 2;
+      }
+      if (s && s.version === 2) { // saved when tickets were still given to a person up front
+        s.tickets.forEach(t => { if (t.status === 'Created') t.assignee = ''; });
+        s.version = 3;
         return s;
       }
     } catch { /* unreadable or blocked storage: start fresh */ }
@@ -47,9 +51,9 @@
     return t;
   }
 
-  const templateOf = t => ({ title: t.title, team: t.team, urgency: t.urgency, assignee: t.assignee, notes: t.notes,
+  const templateOf = t => ({ title: t.title, team: t.team, urgency: t.urgency, notes: t.notes,
     needsApproval: t.needsApproval, checklist: t.checklist.map(c => ({ text: c.text, done: false })) });
-  const fromTemplate = tpl => Object.assign({}, tpl, { checklist: tpl.checklist.map(c => ({ text: c.text, done: false })) });
+  const fromTemplate = tpl => Object.assign({}, tpl, { assignee: '', checklist: tpl.checklist.map(c => ({ text: c.text, done: false })) });
 
   function setRepeat(t, every) {
     const s = state.series.find(s => s.id === t.seriesId && s.active);
@@ -89,9 +93,12 @@
       t.status = to;
       t.finished = to === 'Finished' ? today() : null;
       if (to === 'Approval') t.needsApproval = true;
-      if (to === 'In Progress' && !t.assignee && me().team === t.team) t.assignee = me().name;
-      log(t, (from === 'Approval' && to === 'Finished' ? 'Approved, moved to ' : 'Moved to ') + to);
-      toast(`No. ${t.id} moved to ${to}.`, undo);
+      // A ticket belongs to its team until someone starts it. Moving it back to Created hands it back.
+      const starting = to !== 'Created' && !t.assignee;
+      if (starting) t.assignee = me().name;
+      if (to === 'Created') t.assignee = '';
+      log(t, (starting ? 'Started, moved to ' : from === 'Approval' && to === 'Finished' ? 'Approved, moved to ' : 'Moved to ') + to);
+      toast(L.approvedBy(t) ? `No. ${t.id} approved by ${me().name}.` : starting ? `${me().name} started No. ${t.id}.` : to === 'Created' ? `No. ${t.id} is back with ${t.team}.` : `No. ${t.id} moved to ${to}.`, undo);
     }
     landed = id;
     save(); draw();
@@ -136,7 +143,7 @@
     const chip = (key, label, n) => `<button type="button" data-person="${esc(key)}" aria-pressed="${ui.person === key}">${esc(label)}<b>${n}</b></button>`;
     const unassigned = mine.filter(t => !t.assignee).length;
     const chips = people.map(p => chip(p.name, p.name, mine.filter(t => t.assignee === p.name).length)).join('') +
-      (unassigned || ui.person === '' ? chip('', 'Not assigned', unassigned) : '');
+      (unassigned || ui.person === '' ? chip('', 'Not started', unassigned) : '');
     const shown = state.tickets.filter(t => inTab(t) && onBoard(t) && (ui.person === null || t.assignee === ui.person));
     const cols = L.STATUSES.map(s => {
       const list = shown.filter(t => t.status === s), fin = s === 'Finished';
@@ -149,6 +156,8 @@
       ${promptView()}<div class="people" role="group" aria-label="Show one person's tickets">${chips}</div><div class="board">${cols}</div></div>`;
   }
 
+  const approver = (t, before) => { const who = L.approvedBy(t); return who ? before + 'Approved by ' + esc(who) : ''; };
+
   function card(t) {
     const done = t.status === 'Finished', next = L.nextStatus(t), late = !done && t.due && t.due < today();
     const steps = t.checklist.length ? `${t.checklist.filter(c => c.done).length} of ${t.checklist.length} steps` : '';
@@ -159,7 +168,7 @@
     return `<article class="ticket ${t.urgency}${done ? ' done' : ''}${landed === t.id ? ' landed' : ''}" data-id="${t.id}"><div class="face">
       <div class="stub"><span>${t.urgency}<br>No. ${t.id}</span></div>
       <div class="body"><button type="button" class="open" aria-describedby="keys">${esc(t.title)}</button>
-        <div class="meta">${esc(t.assignee || 'Not assigned')}${ui.tab === 'Everyone' ? '<br>' + t.team : ''}</div>
+        <div class="meta">${t.assignee ? esc(t.assignee) + (ui.tab === 'Everyone' ? '<br>' + t.team : '') : t.team + '<br>Not started'}${approver(t, '<br>')}</div>
         <div class="foot"><div class="meta">${date}${small ? '<br>' + small : ''}</div>
         ${done ? '<span class="stamp">Done</span>' : `<button type="button" class="next" data-next title="Move to ${next}" aria-label="Move No. ${t.id} to ${next}">${label}</button>`}</div>
       </div></div></article>`;
@@ -204,7 +213,7 @@
     const on = state.series.filter(s => s.active);
     const muted = Object.keys(state.answers).filter(k => state.answers[k] === 'muted');
     return `<h2>Repeating tickets</h2><p>These create themselves a little before they are due. To add one, pick a repeat when you make or open a ticket.</p>` +
-      (on.length ? `<ul class="rows">${on.map(s => `<li><div class="what"><div>${esc(s.template.title)}</div><div class="meta">${s.template.team}, ${esc(s.template.assignee || 'not assigned')}</div></div>
+      (on.length ? `<ul class="rows">${on.map(s => `<li><div class="what"><div>${esc(s.template.title)}</div><div class="meta">${s.template.team}</div></div>
         <div class="meta">${L.REPEATS[s.every].label}<br>Next due ${day(s.nextDue)}</div><button type="button" class="plain" data-stop="${s.id}">Stop repeating</button></li>`).join('')}</ul>` : '<p>Nothing repeats yet.</p>') +
       (muted.length ? `<h2>Reminders you turned off</h2><p>The board noticed these but won't ask about them.</p><ul class="rows">${muted.map(k => {
         const [team, w] = k.split('|');
@@ -224,19 +233,19 @@
     const share = r => (r.dated ? `${r.onTime} of ${r.dated}` : '–');
     const bar = r => L.URGENCIES.map(u => {
       const list = r.tickets.filter(t => t.urgency === u);
-      return list.length ? `<span class="seg ${u}" style="width:${list.length / best * 100}%" tabindex="0" data-tip="${esc(`${r.name || 'Not assigned'}, ${u} urgency\n` + list.map(t => t.title).join('\n'))}" aria-label="${list.length} ${u}">${list.length}</span>` : '';
+      return list.length ? `<span class="seg ${u}" style="width:${list.length / best * 100}%" tabindex="0" data-tip="${esc(`${r.name}, ${u} urgency\n` + list.map(t => t.title).join('\n'))}" aria-label="${list.length} ${u}">${list.length}</span>` : '';
     }).join('');
     const slow = Math.max(0, ...a.stages.map(s => s.days || 0));
     const slowest = a.stages.find(s => s.days === slow);
-    return `<h2>Who's finishing tickets</h2><p>Each finished ticket counts for the person it was assigned to.</p>
+    return `<h2>Who's finishing tickets</h2><p>Each finished ticket counts for the person who started it.</p>
       <div class="filters"><label>Time <select id="range">${Object.entries(RANGES).map(([k, v]) => `<option value="${k}"${+k === ui.range ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
       <label>Team <select id="team"><option value="">Everyone</option>${L.TEAMS.map(t => `<option${t === ui.team ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div>
       ${!a.finished ? '<p class="empty">No tickets were finished in this time. Try a longer one.</p>' : `
       <dl class="stats"><div><dt>Finished</dt><dd>${a.finished}</dd></div><div><dt>Typical time to finish</dt><dd>${plural(a.days, 'day')}</dd></div><div><dt>Finished on time</dt><dd>${share(a)}</dd></div></dl>
       <div class="legend"><span>Urgency:</span>${L.URGENCIES.map(u => `<span><i class="${u}"></i>${u}</span>`).join('')}</div>
       <div class="scroller"><table class="leaders"><thead><tr><th scope="col">Person</th><th scope="col">Tickets finished</th><th scope="col">Total</th><th scope="col">Typical time</th><th scope="col">On time</th><th scope="col">Open now</th></tr></thead><tbody>
-      ${a.rows.map(r => `<tr><th scope="row"><button type="button" class="link" data-who="${esc(r.name)}"${r.name ? '' : ' disabled'}>${esc(r.name || 'Not assigned')}</button><div class="meta">${teamOf(r.name) || ''}</div></th>
-        <td><div class="bar">${bar(r)}</div>${r.name && r.finished === best ? '<span class="stamp">Crushing it</span>' : ''}</td>
+      ${a.rows.filter(r => r.name).map(r => `<tr><th scope="row"><button type="button" class="link" data-who="${esc(r.name)}">${esc(r.name)}</button><div class="meta">${teamOf(r.name) || ''}</div></th>
+        <td><div class="bar">${bar(r)}</div>${r.finished === best ? '<span class="stamp">Crushing it</span>' : ''}</td>
         <td class="total">${r.finished}</td><td>${r.days === null ? '–' : plural(r.days, 'day')}</td><td>${share(r)}</td><td>${r.open}</td></tr>`).join('')}</tbody></table></div>
       <h2>Where tickets spend their time</h2><p>Average days in each column before a ticket is finished. ${slow ? `The longest stop is ${slowest.status}.` : ''}</p>
       <div class="stages">${a.stages.map(s => `<div>${s.status}</div><div class="track" tabindex="0" data-tip="${esc(`${s.status}\nBased on ${plural(s.count, 'ticket')}`)}"><span style="width:${slow ? (s.days || 0) / slow * 100 : 0}%"></span></div><div>${s.days === null ? 'No tickets' : plural(Math.round(s.days * 10) / 10, 'day')}</div>`).join('')}</div>`}`;
@@ -262,9 +271,9 @@
   }
   function historyRows() {
     const q = ui.search.trim().toLowerCase();
-    const list = state.tickets.filter(t => !isOpen(t) && [t.title, t.assignee, t.team, t.id].join(' ').toLowerCase().includes(q))
+    const list = state.tickets.filter(t => !isOpen(t) && [t.title, t.assignee, t.team, t.id, approver(t, '')].join(' ').toLowerCase().includes(q))
       .sort((a, b) => (a.finished < b.finished ? 1 : -1));
-    return list.length ? `<ul class="rows">${list.map(t => `<li><div class="what"><div>${esc(t.title)}</div><div class="meta">No. ${t.id}, ${t.team}, ${esc(t.assignee || 'not assigned')}</div></div>
+    return list.length ? `<ul class="rows">${list.map(t => `<li><div class="what"><div>${esc(t.title)}</div><div class="meta">No. ${t.id}, ${t.team}${t.assignee ? ', ' + esc(t.assignee) : ''}${approver(t, '. ')}</div></div>
       <div class="meta">Finished ${day(t.finished, true)}</div><button type="button" class="plain" data-open="${t.id}">Open</button></li>`).join('')}</ul>` : '<p>No finished tickets match.</p>';
   }
 
@@ -277,10 +286,9 @@
     d.innerHTML = `<form novalidate><h2 id="dialog-title">${id ? 'Ticket No. ' + t.id : 'New ticket'}</h2>
       <label class="field"><span>What needs to be done?</span><input type="text" name="title" maxlength="120" value="${esc(t.title)}"></label>
       <fieldset><legend>How urgent is it?</legend>${radios('urgency', L.URGENCIES, t.urgency, true)}</fieldset>
-      <fieldset><legend>Team</legend>${radios('team', L.TEAMS, t.team)}</fieldset>
+      <fieldset><legend>Team</legend>${radios('team', L.TEAMS, t.team)}<p class="hint">${t.assignee ? t.status === 'Finished' ? `Finished by ${esc(t.assignee)}${approver(t, '. ')}.` : `${esc(t.assignee)} is on this ticket. To hand it off, move it back to Created so someone else can start it.` : 'Anyone on the team can start it. Their name goes on the ticket when they do.'}</p></fieldset>
       ${id ? `<label class="field"><span>Column</span><select name="status">${L.STATUSES.map(x => { const why = L.blockedReason(t, x, me().team); return `<option value="${x}"${x === t.status ? ' selected' : ''}${why ? ' disabled' : ''}>${x}${why ? ' (' + why.toLowerCase() + ')' : ''}</option>`; }).join('')}</select></label>` : ''}
-      <div class="pair"><label class="field"><span>Who is doing it?</span><select name="assignee"></select></label>
-      <label class="field"><span>Due date</span><input type="date" name="due" value="${t.due}"></label></div>
+      <label class="field"><span>Due date</span><input type="date" name="due" value="${t.due}"></label>
       <label class="field"><span>Repeat this ticket?</span><select name="every"><option value="">Does not repeat</option>${Object.entries(L.REPEATS).map(([k, r]) => `<option value="${k}"${s && s.every === k ? ' selected' : ''}>${r.label}</option>`).join('')}</select><small id="repeat-note"></small></label>
       <label class="check"><input type="checkbox" name="needsApproval"${t.needsApproval ? ' checked' : ''}><span>Needs an Assessor's approval before it is finished</span></label>
       <div class="field"><span>Steps</span><div class="steps"></div><div><button type="button" class="link" id="add-step">Add a step</button></div></div>
@@ -290,12 +298,6 @@
       <div class="buttons">${id ? '<button type="button" class="link" id="delete">Delete ticket</button>' : '<span class="gap"></span>'}<button type="button" class="plain" id="cancel">Cancel</button><button type="submit" class="primary">${id ? 'Save ticket' : 'Create ticket'}</button></div></form>`;
     const f = d.querySelector('form'), steps = d.querySelector('.steps');
 
-    const fillPeople = value => {
-      const team = f.elements.team.value;
-      const list = Demo.PEOPLE.filter(p => p.team === team).map(p => p.name);
-      if (value && !list.includes(value)) list.push(value);
-      f.elements.assignee.innerHTML = '<option value="">Not assigned</option>' + list.map(n => `<option${n === value ? ' selected' : ''}>${esc(n)}</option>`).join('');
-    };
     const note = () => {
       const every = f.elements.every.value, from = f.elements.due.value || today();
       $('repeat-note').textContent = !every ? '' : s && s.every === every ? `Next one is due ${day(s.nextDue)}.` : `Next one is due ${day(L.nextDate(from, every))}, and appears ${L.REPEATS[every].lead} days before.`;
@@ -309,9 +311,9 @@
       steps.append(row);
       if (focus) row.querySelector('[type=text]').focus();
     };
-    fillPeople(t.assignee); note();
+    note();
     t.checklist.forEach(c => addStep(c));
-    f.addEventListener('change', e => { if (e.target.name === 'team') { const who = f.elements.assignee.value; fillPeople(teamOf(who) === f.elements.team.value ? who : ''); } note(); });
+    f.addEventListener('change', note);
     $('add-step').onclick = () => addStep({ text: '', done: false }, true);
     $('cancel').onclick = () => d.close();
     if (id) $('delete').onclick = () => {
@@ -322,7 +324,7 @@
 
     f.onsubmit = e => {
       e.preventDefault();
-      const v = { title: f.elements.title.value.trim(), urgency: f.elements.urgency.value, team: f.elements.team.value, assignee: f.elements.assignee.value,
+      const v = { title: f.elements.title.value.trim(), urgency: f.elements.urgency.value, team: f.elements.team.value,
         due: f.elements.due.value, notes: f.elements.notes.value.trim(), needsApproval: f.elements.needsApproval.checked,
         checklist: [...steps.children].map(r => ({ done: r.children[0].checked, text: r.children[1].value.trim() })).filter(c => c.text) };
       const missing = !v.title ? 'Say what needs to be done.' : !v.urgency ? 'Pick how urgent it is: High, Medium or Low.' : '';
@@ -336,9 +338,9 @@
         const why = to !== t.status && L.blockedReason(Object.assign({}, t, v), to, me().team);
         if (why) { d.querySelector('.error').textContent = why + '.'; return; }
         const undo = snapshot();
-        const changed = ['title', 'urgency', 'team', 'assignee', 'due', 'needsApproval'].filter(k => t[k] !== v[k]);
+        const changed = ['title', 'urgency', 'team', 'due', 'needsApproval'].filter(k => t[k] !== v[k]);
         Object.assign(t, v);
-        if (changed.length) log(t, 'Changed ' + changed.map(k => ({ needsApproval: 'approval', assignee: 'person', due: 'due date' }[k] || k)).join(', '));
+        if (changed.length) log(t, 'Changed ' + changed.map(k => ({ needsApproval: 'approval', due: 'due date' }[k] || k)).join(', '));
         setRepeat(t, every);
         d.close();
         if (to !== t.status) moveTicket(id, to, topOf(to));
