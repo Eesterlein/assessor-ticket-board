@@ -82,3 +82,25 @@ test('a yearly job skipped once is asked about the year after', () => {
   const h = [t('Order labels', '2024-07-08'), t('Order labels', '2025-07-08')];
   assert.equal(find(h, '2027-07-01').length, 1);
 });
+
+test('analysis counts finished tickets per person, on-time work and days in each column', () => {
+  const h = (...m) => m.map(([date, to]) => ({ date, what: 'Moved to ' + to }));
+  const list = [
+    { assignee: 'A', status: 'Finished', created: '2026-06-01', finished: '2026-06-10', due: '2026-06-10',
+      history: h(['2026-06-02', 'In Progress'], ['2026-06-06', 'Under Review'], ['2026-06-10', 'Finished']) },
+    { assignee: 'A', status: 'Finished', created: '2026-06-01', finished: '2026-06-12', due: '2026-06-11', history: h(['2026-06-12', 'Finished']) },
+    { assignee: 'B', status: 'Finished', created: '2026-01-01', finished: '2026-01-05', due: '', history: [] },
+    { assignee: '', status: 'Created', created: '2026-06-01', finished: null, due: '', history: [] },
+  ];
+  const a = L.analyze(list, [{ name: 'B' }, { name: 'A' }], 30, '2026-06-15');
+  assert.deepEqual(a.rows.map(r => [r.name, r.finished, r.open]), [['A', 2, 0], ['', 0, 1], ['B', 0, 0]]);
+  assert.deepEqual([a.finished, a.days, a.onTime, a.dated], [2, 10, 1, 2]);
+  assert.deepEqual(L.stageDays(list[0]), { Created: 1, 'In Progress': 4, 'Under Review': 4 });
+  assert.equal(a.stages[1].days, 4);
+  assert.equal(a.stages[3].days, null);
+});
+
+test('demo examples for the Analysis page never look like a repeating job', () => {
+  const day = '2026-12-30';
+  for (let i = 0; i < 366; i += 3) assert.equal(find(Demo.recent(day), L.addDays(day, i)).length, 0);
+});

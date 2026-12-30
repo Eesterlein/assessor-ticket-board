@@ -9,13 +9,18 @@
 
   // ---------- saved state ----------
   let state = load();
-  let ui = { view: 'Board', tab: 'Everyone', person: null, search: '' };
+  let ui = { view: 'Board', tab: 'Everyone', person: null, search: '', range: 90, team: '' };
   let landed = null; // ticket to highlight on the next draw
 
   function load() {
     try {
       const s = JSON.parse(localStorage.getItem(KEY));
-      if (s && s.version === 1) return s;
+      if (s && s.version === 2) return s;
+      if (s && s.version === 1) { // saved before the Analysis page: keep that board, add the finished examples
+        Demo.recent(s.today || realToday()).forEach(t => s.tickets.push(Object.assign({ id: s.nextId++ }, t)));
+        s.version = 2;
+        return s;
+      }
     } catch { /* unreadable or blocked storage: start fresh */ }
     return Demo.build(realToday());
   }
@@ -75,6 +80,8 @@
     const t = ticketById(id), why = L.blockedReason(t, to, me().team);
     if (why) { toast(why + '.'); return false; }
     const undo = snapshot(), from = t.status;
+    if (to === 'Finished') beforeId = topOf(to); // newest finished work stays on top, whatever the drop spot
+    if (beforeId === id) return true;
     state.tickets.splice(state.tickets.indexOf(t), 1);
     const at = beforeId == null ? -1 : state.tickets.findIndex(x => x.id === beforeId);
     if (at < 0) state.tickets.push(t); else state.tickets.splice(at, 0, t);
@@ -107,13 +114,14 @@
   const onBoard = t => isOpen(t) || L.daysBetween(t.finished, today()) <= 30;
 
   function draw() {
-    $('views').innerHTML = ['Board', 'Repeats', 'History'].map(v =>
+    $('views').innerHTML = ['Board', 'Analysis', 'Repeats', 'History'].map(v =>
       `<button type="button" data-view="${v}"${ui.view === v ? ' aria-current="page"' : ''}>${v}</button>`).join('');
     $('viewer').innerHTML = L.TEAMS.map(team => `<optgroup label="${team}">` + Demo.PEOPLE.filter(p => p.team === team)
       .map(p => `<option${p.name === state.viewer ? ' selected' : ''}>${p.name}</option>`).join('') + '</optgroup>').join('');
     $('demo-date').value = today();
+    $('tip').hidden = true;
     const old = document.querySelector('.board'), scroll = old ? old.scrollLeft : 0;
-    $('main').innerHTML = ui.view === 'Board' ? boardView() : `<div class="surface"><div class="page">${ui.view === 'Repeats' ? repeatsView() : historyView()}</div></div>`;
+    $('main').innerHTML = ui.view === 'Board' ? boardView() : `<div class="surface"><div class="page">${{ Analysis: analysisView, Repeats: repeatsView, History: historyView }[ui.view]()}</div></div>`;
     const board = document.querySelector('.board');
     if (board) board.scrollLeft = scroll;
     landed = null;
@@ -131,9 +139,11 @@
       (unassigned || ui.person === '' ? chip('', 'Not assigned', unassigned) : '');
     const shown = state.tickets.filter(t => inTab(t) && onBoard(t) && (ui.person === null || t.assignee === ui.person));
     const cols = L.STATUSES.map(s => {
-      const list = shown.filter(t => t.status === s);
+      const list = shown.filter(t => t.status === s), fin = s === 'Finished';
+      if (fin) list.sort((a, b) => (a.finished < b.finished ? 1 : a.finished > b.finished ? -1 : 0));
+      const extra = fin && list.length > 5;
       return `<section class="col" data-status="${s}" aria-label="${s}"><h2>${s}<span>${list.length}</span></h2><p class="why"></p>
-        <div class="list">${list.map(card).join('') || '<p class="empty">No tickets here.</p>'}</div></section>`;
+        <div class="list">${list.slice(0, fin ? 5 : undefined).map(card).join('') || '<p class="empty">No tickets here.</p>'}</div>${extra ? '<button type="button" class="link more" data-view="History">See all finished tickets</button>' : ''}</section>`;
     }).join('');
     return `<div class="tabs" role="tablist" aria-label="Teams">${tabs}</div><div class="surface">
       ${promptView()}<div class="people" role="group" aria-label="Show one person's tickets">${chips}</div><div class="board">${cols}</div></div>`;
@@ -202,6 +212,49 @@
         return `<li><div class="what"><div>${esc(t ? t.title : w)}</div><div class="meta">${esc(team)}</div></div><button type="button" class="plain" data-unmute="${esc(k)}">Ask me again</button></li>`;
       }).join('')}</ul>` : '');
   }
+
+  const RANGES = { 30: 'Last 30 days', 90: 'Last 3 months', 365: 'Last year' };
+  const num = n => (n === null ? '–' : String(Math.round(n * 10) / 10));
+  const plural = (n, word) => `${num(n)} ${word}${n === 1 ? '' : 's'}`;
+
+  function analysisView() {
+    const people = Demo.PEOPLE.filter(p => !ui.team || p.team === ui.team);
+    const a = L.analyze(state.tickets.filter(t => !ui.team || t.team === ui.team), people, ui.range, today());
+    const best = a.rows.length ? Math.max(...a.rows.map(r => r.finished)) : 0;
+    const share = r => (r.dated ? `${r.onTime} of ${r.dated}` : '–');
+    const bar = r => L.URGENCIES.map(u => {
+      const list = r.tickets.filter(t => t.urgency === u);
+      return list.length ? `<span class="seg ${u}" style="width:${list.length / best * 100}%" tabindex="0" data-tip="${esc(`${r.name || 'Not assigned'}, ${u} urgency\n` + list.map(t => t.title).join('\n'))}" aria-label="${list.length} ${u}">${list.length}</span>` : '';
+    }).join('');
+    const slow = Math.max(0, ...a.stages.map(s => s.days || 0));
+    const slowest = a.stages.find(s => s.days === slow);
+    return `<h2>Who's finishing tickets</h2><p>Each finished ticket counts for the person it was assigned to.</p>
+      <div class="filters"><label>Time <select id="range">${Object.entries(RANGES).map(([k, v]) => `<option value="${k}"${+k === ui.range ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label>Team <select id="team"><option value="">Everyone</option>${L.TEAMS.map(t => `<option${t === ui.team ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div>
+      ${!a.finished ? '<p class="empty">No tickets were finished in this time. Try a longer one.</p>' : `
+      <dl class="stats"><div><dt>Finished</dt><dd>${a.finished}</dd></div><div><dt>Typical time to finish</dt><dd>${plural(a.days, 'day')}</dd></div><div><dt>Finished on time</dt><dd>${share(a)}</dd></div></dl>
+      <div class="legend"><span>Urgency:</span>${L.URGENCIES.map(u => `<span><i class="${u}"></i>${u}</span>`).join('')}</div>
+      <div class="scroller"><table class="leaders"><thead><tr><th scope="col">Person</th><th scope="col">Tickets finished</th><th scope="col">Total</th><th scope="col">Typical time</th><th scope="col">On time</th><th scope="col">Open now</th></tr></thead><tbody>
+      ${a.rows.map(r => `<tr><th scope="row"><button type="button" class="link" data-who="${esc(r.name)}"${r.name ? '' : ' disabled'}>${esc(r.name || 'Not assigned')}</button><div class="meta">${teamOf(r.name) || ''}</div></th>
+        <td><div class="bar">${bar(r)}</div>${r.name && r.finished === best ? '<span class="stamp">Crushing it</span>' : ''}</td>
+        <td class="total">${r.finished}</td><td>${r.days === null ? '–' : plural(r.days, 'day')}</td><td>${share(r)}</td><td>${r.open}</td></tr>`).join('')}</tbody></table></div>
+      <h2>Where tickets spend their time</h2><p>Average days in each column before a ticket is finished. ${slow ? `The longest stop is ${slowest.status}.` : ''}</p>
+      <div class="stages">${a.stages.map(s => `<div>${s.status}</div><div class="track" tabindex="0" data-tip="${esc(`${s.status}\nBased on ${plural(s.count, 'ticket')}`)}"><span style="width:${slow ? (s.days || 0) / slow * 100 : 0}%"></span></div><div>${s.days === null ? 'No tickets' : plural(Math.round(s.days * 10) / 10, 'day')}</div>`).join('')}</div>`}`;
+  }
+
+  // One small tooltip for every chart mark, on hover or keyboard focus.
+  function tip(e) {
+    const el = e.target.closest && e.target.closest('[data-tip]'), box = $('tip');
+    box.hidden = !el;
+    if (!el) return;
+    box.textContent = el.dataset.tip;
+    const r = el.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+    box.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+    box.style.top = (r.bottom + h + 14 > innerHeight ? r.top - h - 6 : r.bottom + 6) + 'px';
+  }
+  document.addEventListener('pointerover', tip);
+  document.addEventListener('focusin', tip);
+  document.addEventListener('scroll', () => { $('tip').hidden = true; }, true);
 
   function historyView() {
     return `<h2>Finished tickets</h2><p>Every finished ticket stays here. The board uses them to notice what comes up again.</p>
@@ -409,9 +462,10 @@
     if (el && b && 'next' in data) { const id = +el.dataset.id, to = L.nextStatus(ticketById(id)); return void moveTicket(id, to, topOf(to)); }
     if (el) return openForm(+el.dataset.id);
     if (!b) return;
-    if (data.view) { ui.view = data.view; draw(); }
+    if (data.view) { ui.view = data.view; ui.search = ''; draw(); refocus(`#views [data-view="${data.view}"]`); }
     else if (data.tab) { ui.tab = data.tab; ui.person = null; draw(); refocus(`[data-tab="${data.tab}"]`); }
     else if (data.person !== undefined) { ui.person = ui.person === data.person ? null : data.person; draw(); refocus(`[data-person="${data.person}"]`); }
+    else if (data.who) { ui.view = 'History'; ui.search = data.who; draw(); scrollTo(0, 0); }
     else if (data.answer) answerPrompt(b.closest('.prompt').dataset.key, data.answer);
     else if (data.open) openForm(+data.open);
     else if (data.stop) { const undo = snapshot(); state.series.find(s => s.id === +data.stop).active = false; save(); draw(); toast('It will not repeat anymore.', undo); }
@@ -435,6 +489,12 @@
   });
 
   document.addEventListener('input', e => { if (e.target.id === 'search') { ui.search = e.target.value; $('results').innerHTML = historyRows(); } });
+  document.addEventListener('change', e => {
+    if (e.target.id === 'range') ui.range = +e.target.value;
+    else if (e.target.id === 'team') ui.team = e.target.value;
+    else return;
+    draw(); refocus('#' + e.target.id);
+  });
   $('new').onclick = () => openForm(null);
   $('viewer').onchange = e => { state.viewer = e.target.value; save(); draw(); };
 
@@ -463,7 +523,7 @@
   $('demo-reset').onclick = () => {
     const undo = snapshot();
     state = Demo.build(realToday());
-    ui = { view: 'Board', tab: 'Everyone', person: null, search: '' };
+    ui = { view: 'Board', tab: 'Everyone', person: null, search: '', range: 90, team: '' };
     save(); draw(); toast('Back to the starting tickets.', undo);
   };
 

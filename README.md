@@ -12,6 +12,8 @@ opens the demo has their own copy.
 - **Urgency is set right away:** High, Medium or Low, shown on the ticket's stub.
 - **A tab for each team:** Data Analyst, Appraisers, Title Admins and Assessors, with a count for each person.
 - **Approval:** a ticket marked "needs approval" can only be finished by an Assessor.
+- **Analysis:** who has finished the most tickets, how long tickets take, how many were on time, and which column
+  they sit in longest. Filter by time and team.
 - **Repeats:** every week, month, 3 months or year. The next ticket creates itself ahead of its due date.
 - **Reminders from patterns:** if a similar ticket shows up around the same time in two years, or on a steady weekly,
   monthly or quarterly rhythm, the board asks whether to create it again. It compares titles, teams and dates.

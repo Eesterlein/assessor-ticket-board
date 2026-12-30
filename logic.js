@@ -159,7 +159,46 @@
     return out.sort((a, b) => (a.expected < b.expected ? -1 : 1));
   }
 
-  const api = { STATUSES, TEAMS, URGENCIES, APPROVER_TEAM, REPEATS, addDays, addMonths, daysBetween, nextDate,
+  // ---------- analysis ----------
+  // Days spent in each column on the way to Finished, read from the ticket's own history.
+  function stageDays(t) {
+    const days = {};
+    let at = 'Created', since = t.created;
+    for (const h of t.history) {
+      const m = /moved to (.+)$/i.exec(h.what);
+      if (!m || !STATUSES.includes(m[1])) continue;
+      if (at !== 'Finished') days[at] = (days[at] || 0) + daysBetween(since, h.date);
+      at = m[1]; since = h.date;
+    }
+    return days;
+  }
+  function middle(nums) {
+    if (!nums.length) return null;
+    const s = [...nums].sort((a, b) => a - b), i = s.length >> 1;
+    return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2;
+  }
+  function summarize(done) {
+    const dated = done.filter(t => t.due);
+    return { finished: done.length, days: middle(done.map(t => daysBetween(t.created, t.finished))),
+      dated: dated.length, onTime: dated.filter(t => t.finished <= t.due).length };
+  }
+  /* Tickets finished in the last `range` days, credited to the person assigned to them. */
+  function analyze(tickets, people, range, today) {
+    const done = tickets.filter(t => t.status === 'Finished' && t.finished <= today && daysBetween(t.finished, today) < range);
+    const names = people.map(p => p.name);
+    for (const t of tickets) if (!names.includes(t.assignee) && (done.includes(t) || t.status !== 'Finished')) names.push(t.assignee);
+    const rows = names.map(name => {
+      const mine = done.filter(t => t.assignee === name);
+      return Object.assign({ name, tickets: mine, open: tickets.filter(t => t.assignee === name && t.status !== 'Finished').length }, summarize(mine));
+    }).sort((a, b) => b.finished - a.finished || (a.name < b.name ? -1 : 1));
+    const stages = STATUSES.slice(0, -1).map(status => {
+      const spent = done.map(t => stageDays(t)[status]).filter(d => d !== undefined);
+      return { status, count: spent.length, days: spent.length ? spent.reduce((a, b) => a + b, 0) / spent.length : null };
+    });
+    return Object.assign({ rows, stages }, summarize(done));
+  }
+
+  const api = { stageDays, analyze, STATUSES, TEAMS, URGENCIES, APPROVER_TEAM, REPEATS, addDays, addMonths, daysBetween, nextDate,
     blockedReason, nextStatus, dueRepeats, findPatterns, words, similar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logic = api;
